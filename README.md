@@ -24,9 +24,16 @@ winget install -e --id Python.Python.3.12
 - sign in with any Google account
 - "Create API key" → copy it
 
-**3. Install:**
+**3. Install — pick one:**
+
+No git? One command in PowerShell (downloads to `%LOCALAPPDATA%\ai-cli`, adds itself to PATH):
 ```powershell
-git clone https://github.com/larpingmoiddd-stack/ai-cli.git
+irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/install.ps1 | iex
+```
+
+Or the classic way:
+```powershell
+git clone https://github.com/larpingmoiddd-stack/ai-cli.git   # or: Code button -> Download ZIP
 cd ai-cli
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
