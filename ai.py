@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """
-ai - chat with Gemini from your terminal.
+ai - chat with AI from your terminal. $0, ~20 MB RAM, zero dependencies.
 
-$0 to use (Gemini API free tier), ~20 MB RAM, zero dependencies.
-The model runs on Google's servers; this script is just a thin client.
+Two free providers, one command:
+  gemini   Google Gemini free tier    (default)
+  groq     Groq free tier, blazing fast Llama/Qwen/GPT-OSS models
+
+The model runs in the cloud; this script is just a thin client.
 
 Usage:
-  ai "question"           one-shot answer
-  ai chat                 interactive session (plain `ai` also works)
-  ai config               show saved settings
-  ai config --key KEY     save your API key
-  ai config --model M     set default model
-  ai models               list known models
+  ai "question"               one-shot answer
+  ai chat                     interactive session (plain `ai` also works)
+  ai config                   show saved settings
+  ai config --key KEY         save API key for the current provider
+  ai config --provider P      switch provider (gemini | groq), persists
+  ai config --model M         set default model
+  ai --provider groq "q"      one-shot on a specific provider (session only)
+  ai models                   list models for the current provider
 
-Free API key: https://aistudio.google.com/api-keys
+Free keys:
+  gemini: https://aistudio.google.com/api-keys
+  groq:   https://console.groq.com/keys
 """
 
 import json
@@ -23,20 +30,40 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-KEY_URL = "https://aistudio.google.com/api-keys"
-
 CONFIG_DIR = Path.home() / ".ai-cli"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
-DEFAULT_MODEL = "gemini-3.8-flash"
-KNOWN_MODELS = {
-    "gemini-3.8-flash": "fast, current default, free tier",
-    "gemini-3.5-flash-lite": "lightest/cheapest, free tier",
-    "gemini-2.0-flash": "older generation, still fine",
-    "gemini-4-neon": "new flagship gen (may require paid tier)",
-    "gemini-4-carbon": "top reasoning model (paid tier only)",
+PROVIDERS = {
+    "gemini": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "key_url": "https://aistudio.google.com/api-keys",
+        "env": ("AI_API_KEY", "GEMINI_API_KEY"),
+        "default_model": "gemini-3.8-flash",
+        "models": {
+            "gemini-3.8-flash": "fast, current default, free tier",
+            "gemini-3.5-flash-lite": "lightest/cheapest, free tier",
+            "gemini-2.0-flash": "older generation, still fine",
+            "gemini-4-neon": "new flagship gen (may require paid tier)",
+            "gemini-4-carbon": "top reasoning model (paid tier only)",
+        },
+    },
+    "groq": {
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "key_url": "https://console.groq.com/keys",
+        "env": ("GROQ_API_KEY",),
+        "default_model": "llama-3.1-8b-instant",
+        "models": {
+            "llama-3.1-8b-instant": "fast workhorse, most permissive free limits",
+            "llama-3.3-70b-versatile": "smarter, ~1k requests/day",
+            "meta-llama/llama-4-scout-17b-16e-instruct": "newest llama, big context",
+            "openai/gpt-oss-120b": "open-weight 120b, solid quality",
+            "qwen/qwen3-32b": "qwen3 mid-size",
+        },
+    },
 }
+
+DEFAULT_PROVIDER = "gemini"
+DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
 
 DEFAULT_SYSTEM = (
     "You are a concise, direct terminal assistant. Prefer short answers. "
@@ -52,6 +79,7 @@ class C:
     RED = "\033[31m"
     GREEN = "\033[32m"
     CYAN = "\033[36m"
+    YELLOW = "\033[33m"
 
 
 def _color_ok():
@@ -111,22 +139,36 @@ def save_config(cfg):
         pass
 
 
-def get_api_key(cfg):
-    for var in ("AI_API_KEY", "GEMINI_API_KEY"):
+def get_provider(cfg):
+    return cfg.get("provider") if cfg.get("provider") in PROVIDERS else DEFAULT_PROVIDER
+
+
+def get_api_key(cfg, provider=None):
+    provider = provider or get_provider(cfg)
+    for var in PROVIDERS[provider]["env"]:
         if os.environ.get(var):
             return os.environ[var]
-    return cfg.get("api_key")
+    keys = cfg.get("keys") or {}
+    if keys.get(provider):
+        return keys[provider]
+    if provider == "gemini":
+        return cfg.get("api_key")  # pre-multihoming layout
+    return None
 
 
-def need_key(cfg):
-    key = get_api_key(cfg)
+def need_key(cfg, provider=None):
+    provider = provider or get_provider(cfg)
+    key = get_api_key(cfg, provider)
     if not key:
-        print(err("no API key saved."))
+        print(err("no {} API key saved.".format(provider)))
         print()
-        print("  1. grab a free one at:  " + paint(KEY_URL, C.CYAN))
-        print("  2. then run:            " + paint("ai config --key YOUR_KEY", C.BOLD))
+        print("  1. grab a free one at:  " + paint(PROVIDERS[provider]["key_url"], C.CYAN))
+        print("  2. then run:")
+        if provider != get_provider(cfg):
+            print("        " + paint("ai config --provider " + provider, C.BOLD))
+        print("        " + paint("ai config --key YOUR_KEY", C.BOLD))
         print()
-        print(hint("(no card, no billing - the free tier is genuinely free)"))
+        print(hint("(no card, no billing - free tiers are genuinely free)"))
         sys.exit(1)
     return key
 
@@ -136,7 +178,7 @@ class ApiError(Exception):
     pass
 
 
-def stream_chat(messages, model, api_key):
+def stream_chat(messages, model, provider, api_key):
     """Yield text deltas from a streaming chat completion."""
     body = json.dumps(
         {
@@ -147,7 +189,7 @@ def stream_chat(messages, model, api_key):
         }
     ).encode("utf-8")
     req = urllib.request.Request(
-        API_URL,
+        PROVIDERS[provider]["url"],
         data=body,
         headers={
             "Authorization": "Bearer " + api_key,
@@ -164,10 +206,10 @@ def stream_chat(messages, model, api_key):
             detail = e.read().decode("utf-8", "replace")
         except Exception:
             pass
-        raise ApiError(describe_http_error(e.code, detail))
+        raise ApiError(describe_http_error(e.code, detail, provider))
     except urllib.error.URLError as e:
         raise ApiError(
-            "can't reach Google's API ({})\n".format(e.reason)
+            "can't reach {} ({})\n".format(provider, e.reason)
             + "check your internet / VPN / firewall and try again"
         )
 
@@ -192,7 +234,7 @@ def stream_chat(messages, model, api_key):
                 yield piece
 
 
-def describe_http_error(code, detail):
+def describe_http_error(code, detail, provider):
     snippet = ""
     try:
         parsed = json.loads(detail)
@@ -201,18 +243,13 @@ def describe_http_error(code, detail):
         snippet = parsed.get("error", {}).get("message", "")[:300]
     except Exception:
         snippet = detail[:300]
+    key_hint = "get a fresh one at " + PROVIDERS[provider]["key_url"] + " then: ai config --key NEW_KEY"
     if code in (400, 401, 403) and "api key" in snippet.lower():
-        return (
-            "API key rejected.\n"
-            "get a fresh one at " + KEY_URL + " then: ai config --key NEW_KEY"
-        )
+        return "API key rejected.\n" + key_hint
     if code in (401, 403):
-        return (
-            "API key rejected ({}).\n".format(code)
-            + "get a fresh key at " + KEY_URL + " then: ai config --key NEW_KEY"
-        )
+        return "API key rejected ({}).\n".format(code) + key_hint
     if code == 404:
-        return "model not found.\ntry another:  ai models\nthen switch:  ai config --model NAME"
+        return "model not found on {}.\ntry another:  ai models\nthen switch:  ai config --model NAME".format(provider)
     if code == 429:
         return (
             "rate limited (429) - free tier cap.\n"
@@ -221,19 +258,24 @@ def describe_http_error(code, detail):
     return "API error {}:\n{}".format(code, snippet or "no detail returned")
 
 
-def ask(cfg, messages, model=None, show_thinking=True):
+def ask(cfg, messages, model=None, provider=None, show_thinking=True):
     """Send messages, print the streamed reply, return the full text."""
-    model = model or cfg.get("model", DEFAULT_MODEL)
-    api_key = get_api_key(cfg)
+    provider = provider or get_provider(cfg)
+    if not model:
+        if provider == get_provider(cfg):
+            model = cfg.get("model") or PROVIDERS[provider]["default_model"]
+        else:
+            model = PROVIDERS[provider]["default_model"]
+    api_key = get_api_key(cfg, provider)
     if not api_key:
-        need_key(cfg)
+        need_key(cfg, provider)
     if show_thinking and sys.stdout.isatty():
         sys.stdout.write(hint("thinking...\r"))
         sys.stdout.flush()
     chunks = []
     first = True
     try:
-        for piece in stream_chat(messages, model, api_key):
+        for piece in stream_chat(messages, model, provider, api_key):
             if first:
                 sys.stdout.write("\033[K")
                 first = False
@@ -254,11 +296,20 @@ def ask(cfg, messages, model=None, show_thinking=True):
 
 
 # ------------------------------------------------------------------ repl ----
-def repl(cfg, model=None):
-    model = model or cfg.get("model", DEFAULT_MODEL)
-    need_key(cfg)
-    print(paint("ai", C.BOLD) + ok(" ready") + "  model: " + paint(model, C.CYAN))
-    print(hint("slash commands: /help /new /model NAME /exit    (Ctrl+C also exits)"))
+def repl(cfg, model=None, provider=None):
+    provider = provider or get_provider(cfg)
+    if not model:
+        if provider == get_provider(cfg):
+            model = cfg.get("model") or PROVIDERS[provider]["default_model"]
+        else:
+            model = PROVIDERS[provider]["default_model"]
+    need_key(cfg, provider)
+    print(
+        paint("ai", C.BOLD) + ok(" ready")
+        + "  provider: " + paint(provider, C.YELLOW)
+        + "  model: " + paint(model, C.CYAN)
+    )
+    print(hint("slash commands: /help /new /model NAME /provider NAME /exit    (Ctrl+C also exits)"))
     print()
     history = [{"role": "system", "content": cfg.get("system", DEFAULT_SYSTEM)}]
     while True:
@@ -275,7 +326,8 @@ def repl(cfg, model=None):
             if low in ("/exit", "/quit", "/q"):
                 break
             if low == "/help":
-                print(hint("/new - clear history   /model NAME - switch   /exit - leave"))
+                print(hint("/new - clear history   /model NAME - switch model"))
+                print(hint("/provider NAME - switch provider   /exit - leave"))
                 continue
             if low == "/new":
                 history = [history[0]]
@@ -284,38 +336,77 @@ def repl(cfg, model=None):
             if low.startswith("/model"):
                 parts = text.split()
                 if len(parts) < 2:
-                    print(hint("current: " + model + "  (try: /model gemini-3.5-flash-lite)"))
+                    print(hint("current: " + model + "  (try: /model llama-3.3-70b-versatile)"))
                     continue
                 model = parts[1]
                 print(hint("model switched to " + model))
+                continue
+            if low.startswith("/provider"):
+                parts = text.split()
+                if len(parts) < 2:
+                    print(hint("current: " + provider + "  (try: /provider groq)"))
+                    continue
+                if parts[1] not in PROVIDERS:
+                    print(err("unknown provider - known: " + ", ".join(PROVIDERS)))
+                    continue
+                provider = parts[1]
+                model = PROVIDERS[provider]["default_model"]
+                print(hint("provider switched to " + provider + "  (model: " + model + ")"))
                 continue
             print(hint("unknown command - /help for list"))
             continue
         history.append({"role": "user", "content": text})
         print(paint("ai> ", C.BOLD), end="", flush=True)
-        reply = ask(cfg, history, model, show_thinking=False)
+        reply = ask(cfg, history, model=model, provider=provider, show_thinking=False)
         if reply:
             history.append({"role": "assistant", "content": reply})
 
 
 # ------------------------------------------------------------------- cli ----
 def cmd_models():
-    print(paint("known models", C.BOLD) + "  (* = default)")
-    for name, desc in KNOWN_MODELS.items():
-        mark = "*" if name == DEFAULT_MODEL else " "
+    cfg = load_config()
+    provider = get_provider(cfg)
+    info = PROVIDERS[provider]
+    print(paint("provider", C.BOLD) + ": " + paint(provider, C.YELLOW)
+          + hint("   (switch: ai config --provider groq)"))
+    print(paint("models", C.BOLD) + "  (* = default)")
+    for name, desc in info["models"].items():
+        mark = "*" if name == info["default_model"] else " "
         print("  {} {}  {}".format(mark, paint(name, C.CYAN), hint("- " + desc)))
     print()
-    print(hint("free tier: flash models. get a key: " + KEY_URL))
+    print(hint("free keys:"))
+    for pname, pinfo in PROVIDERS.items():
+        print(hint("  {:7s} {}".format(pname, pinfo["key_url"])))
 
 
-def cmd_config(args):
+def cmd_config(args, session_provider=None):
     cfg = load_config()
+    provider = session_provider or get_provider(cfg)
     changed = False
+
+    # pre-scan: --provider switches the active provider AND the target for --key
+    if "--provider" in args:
+        idx = args.index("--provider")
+        if idx + 1 >= len(args):
+            print(err("--provider needs a value - known: " + ", ".join(PROVIDERS)))
+            sys.exit(1)
+        new_provider = args[idx + 1]
+        if new_provider not in PROVIDERS:
+            print(err("unknown provider '{}' - known: {}".format(new_provider, ", ".join(PROVIDERS))))
+            sys.exit(1)
+        provider = new_provider
+        cfg["provider"] = provider
+        if "--model" not in args:
+            cfg["model"] = PROVIDERS[provider]["default_model"]
+        changed = True
+
     i = 0
     while i < len(args):
         a = args[i]
         if a == "--key" and i + 1 < len(args):
-            cfg["api_key"] = args[i + 1]
+            cfg.setdefault("keys", {})[provider] = args[i + 1]
+            if provider == "gemini":
+                cfg["api_key"] = args[i + 1]  # legacy layout, keeps old installs working
             changed = True
             i += 2
         elif a == "--model" and i + 1 < len(args):
@@ -326,20 +417,40 @@ def cmd_config(args):
             cfg["system"] = args[i + 1]
             changed = True
             i += 2
+        elif a == "--provider":
+            i += 2  # already handled by the pre-scan
         else:
             i += 1
     if changed:
         save_config(cfg)
         print(ok("saved to ") + str(CONFIG_FILE))
-    key = cfg.get("api_key")
-    shown = (key[:6] + "..." + key[-4:]) if key else "(none)"
-    print("  key    : " + shown)
-    print("  model  : " + cfg.get("model", DEFAULT_MODEL))
+    provider = get_provider(cfg)
+    print("  provider: " + provider)
+    for pname in PROVIDERS:
+        key = get_api_key(cfg, pname)
+        shown = (key[:6] + "..." + key[-4:]) if key else "(none)"
+        print("  key [{}]: {}".format(pname, shown))
+    print("  model   : " + (cfg.get("model") or PROVIDERS[provider]["default_model"]))
     sysline = cfg.get("system", DEFAULT_SYSTEM)
-    print("  system : " + (sysline[:60] + "..." if len(sysline) > 60 else sysline))
-    if not key:
+    print("  system  : " + (sysline[:60] + "..." if len(sysline) > 60 else sysline))
+    if not get_api_key(cfg, provider):
         print()
-        print(hint("no key yet? ") + KEY_URL)
+        print(hint("no key yet? ") + PROVIDERS[provider]["key_url"])
+
+
+def extract_provider(argv):
+    provider = None
+    out = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--provider", "-p") and i + 1 < len(argv):
+            provider = argv[i + 1]
+            i += 2
+        else:
+            out.append(a)
+            i += 1
+    return provider, out
 
 
 def main():
@@ -348,22 +459,28 @@ def main():
     if not argv:
         repl(load_config())
         return
-    first = argv[0]
+    if argv[0] == "config":
+        # `ai config --provider X` persists; cmd_config handles it itself
+        cmd_config(argv[1:])
+        return
+    session_provider, argv = extract_provider(argv)
+    if session_provider and session_provider not in PROVIDERS:
+        print(err("unknown provider '{}' - known: {}".format(session_provider, ", ".join(PROVIDERS))))
+        sys.exit(1)
+    first = argv[0] if argv else "chat"
     if first in ("-h", "--help", "help"):
         print(__doc__.strip())
     elif first == "models":
         cmd_models()
-    elif first == "config":
-        cmd_config(argv[1:])
     elif first == "chat":
-        repl(load_config())
+        repl(load_config(), provider=session_provider)
     else:
         prompt = " ".join(argv)
         cfg = load_config()
         reply = ask(cfg, [
             {"role": "system", "content": cfg.get("system", DEFAULT_SYSTEM)},
             {"role": "user", "content": prompt},
-        ])
+        ], provider=session_provider)
         sys.exit(0 if reply is not None else 1)
 
 
