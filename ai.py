@@ -53,19 +53,26 @@ PROVIDERS = {
         "url": "https://api.groq.com/openai/v1/chat/completions",
         "key_url": "https://console.groq.com/keys",
         "env": ("GROQ_API_KEY",),
-        "default_model": "llama-3.1-8b-instant",
+        "default_model": "openai/gpt-oss-20b",
         "models": {
-            "llama-3.1-8b-instant": "fast workhorse, most permissive free limits",
-            "llama-3.3-70b-versatile": "smarter, ~1k requests/day",
-            "meta-llama/llama-4-scout-17b-16e-instruct": "newest llama, big context",
-            "openai/gpt-oss-120b": "open-weight 120b, solid quality",
-            "qwen/qwen3-32b": "qwen3 mid-size",
+            "openai/gpt-oss-20b": "default workhorse, fast, 131k context, tools",
+            "openai/gpt-oss-120b": "smartest, 120b open-weight",
+            "qwen/qwen3.8-27b": "multimodal - accepts images + text, reasoning",
+            "allam-2-7b": "arabic-focused (SDAIA)",
+            "openai/gpt-oss-safeguard-20b": "safety classifier - not for chat",
         },
     },
 }
 
 DEFAULT_PROVIDER = "gemini"
 DEFAULT_MODEL = PROVIDERS[DEFAULT_PROVIDER]["default_model"]
+
+# groq retired these in late 2026; auto-migrate saved configs to current models
+DEPRECATED_MODELS = {
+    "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+    "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+    "meta-llama/llama-4-scout-17b-16e-instruct": "openai/gpt-oss-120b",
+}
 
 DEFAULT_SYSTEM = (
     "You are a concise, direct terminal assistant. Prefer short answers. "
@@ -124,9 +131,21 @@ def hint(text):
 def load_config():
     if CONFIG_FILE.exists():
         try:
-            return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception:
-            pass
+            return {}
+        # groq retired the llama lineup in late 2026 - migrate saved configs
+        if cfg.get("provider") == "groq" and cfg.get("model") in DEPRECATED_MODELS:
+            new = DEPRECATED_MODELS[cfg["model"]]
+            print(
+                "note: default model {} was retired by groq - switched to {}".format(
+                    cfg["model"], new
+                ),
+                file=sys.stderr,
+            )
+            cfg["model"] = new
+            save_config(cfg)
+        return cfg
     return {}
 
 
@@ -372,7 +391,7 @@ def repl(cfg, model=None, provider=None):
             if low.startswith("/model"):
                 parts = text.split()
                 if len(parts) < 2:
-                    print(hint("current: " + model + "  (try: /model llama-3.3-70b-versatile)"))
+                    print(hint("current: " + model + "  (try: /model openai/gpt-oss-120b)"))
                     continue
                 model = parts[1]
                 print(hint("model switched to " + model))
