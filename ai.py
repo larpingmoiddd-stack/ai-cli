@@ -270,6 +270,14 @@ def describe_http_error(code, detail, provider):
     key_hint = "get a fresh one at " + PROVIDERS[provider]["key_url"] + " then: ai config --key NEW_KEY"
     if code in (400, 401, 403) and "api key" in snippet.lower():
         return "API key rejected.\nserver said: {}\n{}".format(snippet, key_hint)
+    if code == 403 and snippet.strip().lower() == "forbidden":
+        return (
+            "403 Forbidden - {} refused the request at the firewall/permission level (your key's format was fine).\n".format(provider)
+            + "common cause: VPN/proxy or datacenter IP blocked by their front door - the key was never judged.\n"
+            + "fix: turn off any VPN/proxy and retry, or test from a phone hotspot.\n"
+            + "still stuck? run 'ai doctor' or hop providers:\n"
+            + "     ai config --provider gemini --key YOUR_GEMINI_KEY"
+        )
     if code in (401, 403):
         return (
             "API key rejected ({}).\n".format(code)
@@ -448,12 +456,15 @@ def cmd_doctor():
                 print(hint("             ^ network/region block from {} - VPN off, hotspot test, or use the other provider".format(pname)))
             else:
                 print("  api    : " + err("HTTP {} - {}".format(e.code, (detail or "(no body)")[:200])))
-                print(hint("             ^ key not accepted - make a fresh one (COPY button), then: ai config --key KEY"))
+                if "forbidden" in detail.lower():
+                    print(hint("             ^ 'Forbidden' = firewall/permission block (VPN or datacenter IP), NOT the key - VPN off / hotspot / other provider"))
+                else:
+                    print(hint("             ^ key not accepted - make a fresh one (COPY button), then: ai config --key KEY"))
         except urllib.error.URLError as e:
             print("  api    : " + err("can't reach - " + str(e.reason)))
     print()
-    print(hint("reading the api line above: JSON error = key problem (new key, use the COPY button)"))
-    print(hint("Cloudflare / 'error code: 1020' HTML page = network block (VPN/region), NOT the key"))
+    print(hint("reading the api line above: 'Invalid API Key' = key problem (new key, use the COPY button)"))
+    print(hint("'Forbidden' JSON or a Cloudflare/'1020' HTML page = firewall block (VPN/IP/region), NOT the key"))
 
 
 def cmd_models():
