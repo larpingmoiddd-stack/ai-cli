@@ -99,6 +99,9 @@ Keys are stored per-provider in `~/.ai-cli/config.json`. Environment variables a
 | API key rejected | check you saved the key for the right provider — `ai config` shows both; get a new key and `ai config --provider P --key NEW_KEY` |
 | rate limited (429) | wait a minute — free tier cap (groq caps are stricter) |
 | model not found (404) | `ai models` then `ai config --model NAME` — models are provider-specific |
+| want a clean reinstall | uninstall then install: `irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/uninstall.ps1 \| iex` → `irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/install.ps1 \| iex` (keys survive by default) |
+
+Tip: re-running the install one-liner alone also updates the files in place (it re-downloads everything) — the uninstaller is for a truly clean slate.
 
 ## License
 
