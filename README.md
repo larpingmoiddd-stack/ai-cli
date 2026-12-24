@@ -97,7 +97,8 @@ Keys are stored per-provider in `~/.ai-cli/config.json`. Environment variables a
 | `ai` is not recognized | re-run `install.ps1`, then open a **new** terminal |
 | no Python found | `winget install -e --id Python.Python.3.12`, re-run installer |
 | API key rejected | run `ai doctor` — it checks key format/length and tests the key against the live API, showing the raw server response |
-| API key rejected (403) on groq | most common cause: the copy got truncated. Make a NEW key at console.groq.com/keys using the **COPY button**, then `ai config --key THE_NEW_KEY`. `ai doctor` tells you if your saved key is too short |
+| key rejected (403) on groq, server reply is **JSON** | copy got truncated or key revoked. Make a NEW key at console.groq.com/keys using the **COPY button**, then `ai config --key THE_NEW_KEY`. `ai doctor` tells you if the saved key is too short |
+| 403 with an **HTML page** / `error code: 1020` / Cloudflare text | NOT a key problem — Cloudflare blocked you before the API saw your key. Turn off any VPN/proxy, try a phone hotspot, or hop providers: `ai config --provider gemini --key YOUR_GEMINI_KEY` (Gemini serves more countries) |
 | rate limited (429) | wait a minute — free tier cap (groq caps are stricter) |
 | model not found (404) | `ai models` then `ai config --model NAME` — models are provider-specific |
 | want a clean reinstall | uninstall then install: `irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/uninstall.ps1 \| iex` → `irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/install.ps1 \| iex` (keys survive by default) |
