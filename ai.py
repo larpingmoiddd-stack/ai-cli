@@ -16,7 +16,9 @@ Usage:
   ai config --provider P      switch provider (gemini | groq), persists
   ai config --model M         set default model
   ai --provider groq "q"      one-shot on a specific provider (session only)
+  ai --model NAME "q"         one-shot on a specific model (session only)
   ai models                   list models for the current provider
+  ai doctor                   diagnose keys: format + live API check
 
 Free keys:
   gemini: https://aistudio.google.com/api-keys
@@ -240,14 +242,22 @@ def describe_http_error(code, detail, provider):
         parsed = json.loads(detail)
         if isinstance(parsed, list):
             parsed = parsed[0] if parsed else {}
-        snippet = parsed.get("error", {}).get("message", "")[:300]
+        err_obj = parsed.get("error", {})
+        if isinstance(err_obj, dict):
+            snippet = err_obj.get("message", "")[:300]
+        else:
+            snippet = str(err_obj)[:300]
     except Exception:
         snippet = detail[:300]
     key_hint = "get a fresh one at " + PROVIDERS[provider]["key_url"] + " then: ai config --key NEW_KEY"
     if code in (400, 401, 403) and "api key" in snippet.lower():
-        return "API key rejected.\n" + key_hint
+        return "API key rejected.\nserver said: {}\n{}".format(snippet, key_hint)
     if code in (401, 403):
-        return "API key rejected ({}).\n".format(code) + key_hint
+        return (
+            "API key rejected ({}).\n".format(code)
+            + ("server said: {}\n".format(snippet) if snippet else "")
+            + "run 'ai doctor' to check the key, or " + key_hint
+        )
     if code == 404:
         return "model not found on {}.\ntry another:  ai models\nthen switch:  ai config --model NAME".format(provider)
     if code == 429:
@@ -363,6 +373,67 @@ def repl(cfg, model=None, provider=None):
 
 
 # ------------------------------------------------------------------- cli ----
+def key_format_problem(provider, key):
+    """Return a human warning if the key looks wrong, else None."""
+    k = key.strip()
+    if provider == "groq":
+        if not k.startswith("gsk_"):
+            return "groq keys start with 'gsk_' - this one doesn't"
+        if any(c.isspace() for c in k):
+            return "key contains whitespace - re-copy it"
+        if len(k) < 50:
+            return "groq keys are ~56 chars, this one is {} - copy likely got truncated".format(len(k))
+    if provider == "gemini":
+        if not k.startswith("AIza"):
+            return "gemini keys start with 'AIza' - this one doesn't"
+        if any(c.isspace() for c in k):
+            return "key contains whitespace - re-copy it"
+        if len(k) < 30:
+            return "gemini keys are ~39 chars, this one is {} - copy likely got truncated".format(len(k))
+    return None
+
+
+def cmd_doctor():
+    """Check config, key formats, and do a live API test per provider."""
+    cfg = load_config()
+    print(paint("ai doctor", C.BOLD))
+    print("  config : {} ({})".format(CONFIG_FILE, "exists" if CONFIG_FILE.exists() else "missing"))
+    for pname, pinfo in PROVIDERS.items():
+        print()
+        print(paint("[" + pname + "]", C.BOLD))
+        key = get_api_key(cfg, pname)
+        if not key:
+            print("  key    : (none)" + hint("  - free: " + pinfo["key_url"]))
+            continue
+        print("  key    : {}...{}  ({} chars)".format(key[:6], key[-4:], len(key)))
+        problem = key_format_problem(pname, key)
+        if problem:
+            print("  format : " + err(problem))
+        else:
+            print("  format : " + ok("looks right"))
+        # live check against the provider's model list endpoint
+        url = pinfo["url"].rsplit("/chat/", 1)[0] + "/models"
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+        try:
+            resp = urllib.request.urlopen(req, timeout=30)
+            body = resp.read().decode("utf-8", "replace")
+            n = body.count('"id"')
+            print("  api    : " + ok("HTTP {} - key accepted, {} models visible".format(resp.status, n)))
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:200]
+            except Exception:
+                pass
+            print("  api    : " + err("HTTP {} - {}".format(e.code, detail or "(no body)")))
+            print(hint("             ^ a valid key + Forbidden here = org/region restriction, not the key"))
+        except urllib.error.URLError as e:
+            print("  api    : " + err("can't reach - " + str(e.reason)))
+    print()
+    print(hint("groq key rejected with 403? most common fix: make a NEW key at the keys page,"))
+    print(hint("use the COPY button (no manual selecting), then: ai config --key THE_NEW_KEY"))
+
+
 def cmd_models():
     cfg = load_config()
     provider = get_provider(cfg)
@@ -404,9 +475,13 @@ def cmd_config(args, session_provider=None):
     while i < len(args):
         a = args[i]
         if a == "--key" and i + 1 < len(args):
-            cfg.setdefault("keys", {})[provider] = args[i + 1]
+            val = args[i + 1].strip().strip('"').strip("'").strip()
+            cfg.setdefault("keys", {})[provider] = val
             if provider == "gemini":
-                cfg["api_key"] = args[i + 1]  # legacy layout, keeps old installs working
+                cfg["api_key"] = val  # legacy layout, keeps old installs working
+            warn = key_format_problem(provider, val)
+            if warn:
+                print(paint("heads up: ", C.YELLOW) + warn)
             changed = True
             i += 2
         elif a == "--model" and i + 1 < len(args):
@@ -438,19 +513,21 @@ def cmd_config(args, session_provider=None):
         print(hint("no key yet? ") + PROVIDERS[provider]["key_url"])
 
 
-def extract_provider(argv):
-    provider = None
+def extract_flags(argv):
+    """Pull --provider/-p and --model/-m (with values) out of argv."""
+    flags = {}
     out = []
     i = 0
+    known = {"--provider": "provider", "-p": "provider", "--model": "model", "-m": "model"}
     while i < len(argv):
         a = argv[i]
-        if a in ("--provider", "-p") and i + 1 < len(argv):
-            provider = argv[i + 1]
+        if a in known and i + 1 < len(argv):
+            flags[known[a]] = argv[i + 1]
             i += 2
         else:
             out.append(a)
             i += 1
-    return provider, out
+    return flags, out
 
 
 def main():
@@ -463,24 +540,31 @@ def main():
         # `ai config --provider X` persists; cmd_config handles it itself
         cmd_config(argv[1:])
         return
-    session_provider, argv = extract_provider(argv)
-    if session_provider and session_provider not in PROVIDERS:
-        print(err("unknown provider '{}' - known: {}".format(session_provider, ", ".join(PROVIDERS))))
-        sys.exit(1)
+    session_provider = None
+    session_model = None
+    if argv[0] != "config":
+        flags, argv = extract_flags(argv)
+        session_provider = flags.get("provider")
+        session_model = flags.get("model")
+        if session_provider and session_provider not in PROVIDERS:
+            print(err("unknown provider '{}' - known: {}".format(session_provider, ", ".join(PROVIDERS))))
+            sys.exit(1)
     first = argv[0] if argv else "chat"
     if first in ("-h", "--help", "help"):
         print(__doc__.strip())
     elif first == "models":
         cmd_models()
+    elif first == "doctor":
+        cmd_doctor()
     elif first == "chat":
-        repl(load_config(), provider=session_provider)
+        repl(load_config(), model=session_model, provider=session_provider)
     else:
         prompt = " ".join(argv)
         cfg = load_config()
         reply = ask(cfg, [
             {"role": "system", "content": cfg.get("system", DEFAULT_SYSTEM)},
             {"role": "user", "content": prompt},
-        ], provider=session_provider)
+        ], model=session_model, provider=session_provider)
         sys.exit(0 if reply is not None else 1)
 
 
