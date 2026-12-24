@@ -77,11 +77,13 @@ Keys are stored per-provider in `~/.ai-cli/config.json`. Environment variables a
 
 | model | notes |
 |---|---|
-| `llama-3.1-8b-instant` | default, fastest, most permissive free limits |
-| `llama-3.3-70b-versatile` | smarter, ~1k req/day |
-| `meta-llama/llama-4-scout-17b-16e-instruct` | newest llama, big context |
-| `openai/gpt-oss-120b` | open-weight 120b |
-| `qwen/qwen3-32b` | qwen3 mid-size |
+| `openai/gpt-oss-20b` | default, fast, 131k context, tools |
+| `openai/gpt-oss-120b` | smartest, 120b open-weight |
+| `qwen/qwen3.8-27b` | accepts images + text, reasoning |
+| `allam-2-7b` | arabic-focused (SDAIA) |
+| `openai/gpt-oss-safeguard-20b` | safety classifier — not for chat |
+
+Groq retired the old llama chat models in late 2026 — ai-cli auto-migrates saved configs to the current lineup.
 
 ## Honest small print
 
