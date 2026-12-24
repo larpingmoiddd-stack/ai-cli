@@ -97,7 +97,7 @@ Keys are stored per-provider in `~/.ai-cli/config.json`. Environment variables a
 | `ai` is not recognized | re-run `install.ps1`, then open a **new** terminal |
 | no Python found | `winget install -e --id Python.Python.3.12`, re-run installer |
 | API key rejected | run `ai doctor` — it checks key format/length and tests the key against the live API, showing the raw server response |
-| key rejected (403) on groq, server reply is **JSON** | copy got truncated or key revoked. Make a NEW key at console.groq.com/keys using the **COPY button**, then `ai config --key THE_NEW_KEY`. `ai doctor` tells you if the saved key is too short |
+| key rejected (401/403) on groq, server reply is **JSON** | `Invalid API Key` = the key really is bad: new key via **COPY button**, then `ai config --key THE_NEW_KEY`. JSON just says `Forbidden` = firewall/VPN/IP block (row below), key is fine |
 | 403 with an **HTML page** / `error code: 1020` / Cloudflare text | NOT a key problem — Cloudflare blocked you before the API saw your key. Turn off any VPN/proxy, try a phone hotspot, or hop providers: `ai config --provider gemini --key YOUR_GEMINI_KEY` (Gemini serves more countries) |
 | rate limited (429) | wait a minute — free tier cap (groq caps are stricter) |
 | model not found (404) | `ai models` then `ai config --model NAME` — models are provider-specific |
