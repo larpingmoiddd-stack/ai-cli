@@ -236,7 +236,25 @@ def stream_chat(messages, model, provider, api_key):
                 yield piece
 
 
+def models_url(provider):
+    return PROVIDERS[provider]["url"].rsplit("/chat/", 1)[0] + "/models"
+
+
 def describe_http_error(code, detail, provider):
+    # The real APIs answer in JSON. An HTML body means a web firewall
+    # (Cloudflare) blocked the request before the key was ever checked.
+    if detail.lstrip().startswith("<"):
+        return (
+            "blocked before reaching {} (HTTP {} - got a web block page, not an API error).\n".format(provider, code)
+            + "your key was never checked - this is a network-level block.\n"
+            + "usual causes: VPN/proxy running, country not served by {}, or a school/work network filter.\n".format(provider)
+            + "try: 1) turn off any VPN/proxy and retry   2) test from a phone hotspot\n"
+            + "     3) sanity check in PowerShell:\n"
+            + "          curl.exe -s {} -H \"Authorization: Bearer YOUR_KEY\"\n".format(models_url(provider))
+            + "        JSON comes back = key is fine (retry, or new key at " + PROVIDERS[provider]["key_url"] + ")\n"
+            + "        HTML / 'error code: 1020' = {} is blocking your network\n".format(provider)
+            + "     4) or hop providers:  ai config --provider gemini --key YOUR_GEMINI_KEY"
+        )
     snippet = ""
     try:
         parsed = json.loads(detail)
@@ -412,7 +430,7 @@ def cmd_doctor():
         else:
             print("  format : " + ok("looks right"))
         # live check against the provider's model list endpoint
-        url = pinfo["url"].rsplit("/chat/", 1)[0] + "/models"
+        url = models_url(pname)
         req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
         try:
             resp = urllib.request.urlopen(req, timeout=30)
@@ -422,16 +440,20 @@ def cmd_doctor():
         except urllib.error.HTTPError as e:
             detail = ""
             try:
-                detail = e.read().decode("utf-8", "replace")[:200]
+                detail = e.read().decode("utf-8", "replace")
             except Exception:
                 pass
-            print("  api    : " + err("HTTP {} - {}".format(e.code, detail or "(no body)")))
-            print(hint("             ^ a valid key + Forbidden here = org/region restriction, not the key"))
+            if detail.lstrip().startswith("<"):
+                print("  api    : " + err("HTTP {} - BLOCKED at the edge (web block page, not an API answer)".format(e.code)))
+                print(hint("             ^ network/region block from {} - VPN off, hotspot test, or use the other provider".format(pname)))
+            else:
+                print("  api    : " + err("HTTP {} - {}".format(e.code, (detail or "(no body)")[:200])))
+                print(hint("             ^ key not accepted - make a fresh one (COPY button), then: ai config --key KEY"))
         except urllib.error.URLError as e:
             print("  api    : " + err("can't reach - " + str(e.reason)))
     print()
-    print(hint("groq key rejected with 403? most common fix: make a NEW key at the keys page,"))
-    print(hint("use the COPY button (no manual selecting), then: ai config --key THE_NEW_KEY"))
+    print(hint("reading the api line above: JSON error = key problem (new key, use the COPY button)"))
+    print(hint("Cloudflare / 'error code: 1020' HTML page = network block (VPN/region), NOT the key"))
 
 
 def cmd_models():
