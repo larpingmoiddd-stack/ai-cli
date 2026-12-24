@@ -96,7 +96,8 @@ Keys are stored per-provider in `~/.ai-cli/config.json`. Environment variables a
 |---|---|
 | `ai` is not recognized | re-run `install.ps1`, then open a **new** terminal |
 | no Python found | `winget install -e --id Python.Python.3.12`, re-run installer |
-| API key rejected | check you saved the key for the right provider — `ai config` shows both; get a new key and `ai config --provider P --key NEW_KEY` |
+| API key rejected | run `ai doctor` — it checks key format/length and tests the key against the live API, showing the raw server response |
+| API key rejected (403) on groq | most common cause: the copy got truncated. Make a NEW key at console.groq.com/keys using the **COPY button**, then `ai config --key THE_NEW_KEY`. `ai doctor` tells you if your saved key is too short |
 | rate limited (429) | wait a minute — free tier cap (groq caps are stricter) |
 | model not found (404) | `ai models` then `ai config --model NAME` — models are provider-specific |
 | want a clean reinstall | uninstall then install: `irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/uninstall.ps1 \| iex` → `irm https://raw.githubusercontent.com/larpingmoiddd-stack/ai-cli/main/install.ps1 \| iex` (keys survive by default) |
